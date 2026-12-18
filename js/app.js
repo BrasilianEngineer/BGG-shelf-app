@@ -1,5 +1,6 @@
 import { db, settings, prefs as prefStore, overrides, storageEstimate } from './store.js';
 import { runSync, cancelSync, syncStatus, onSyncChange } from './sync.js';
+import { importCsv } from './csv.js';
 
 const $app = document.getElementById('app');
 const state = {
@@ -11,6 +12,7 @@ const state = {
   descOpen: false,
   installPrompt: null,
   navDepth: 0,
+  importMsg: null,         // { ok, text } after a CSV import
 };
 
 // ---------- utilities ----------
@@ -210,7 +212,7 @@ function updateGrid() {
     const s = settings.get();
     grid.innerHTML = `<div class="empty" style="grid-column: 1 / -1">
       <h2>${syncStatus().running ? 'Syncing your collection…' : 'Your shelf is empty'}</h2>
-      <p>${s.username && s.token ? 'Run a sync to download your BoardGameGeek collection to this device.' : 'Add your BoardGameGeek username and API token, then sync to download your collection.'}</p>
+      <p>${s.username && s.token ? 'Run a sync to download your BoardGameGeek collection to this device.' : 'Add your BoardGameGeek username and API token, then sync. No token yet? Import your collection export from BGG instead.'}</p>
       <a class="primary-btn" href="#/sync" data-nav>${syncStatus().running ? 'View progress' : 'Set up sync'}</a></div>`;
     return;
   }
@@ -221,6 +223,9 @@ function updateGrid() {
   grid.innerHTML = list.map(cardHtml).join('');
 }
 
+// A steady, muted colour per game for cards without box art.
+function tint(id) { return `hsl(${(id * 47) % 360} 28% 24%)`; }
+
 function imgSrc(g) { return state.imageUrls.get(g.id) || g.image || g.thumbnail || ''; }
 
 function cardHtml(g) {
@@ -228,7 +233,7 @@ function cardHtml(g) {
   const src = imgSrc(g);
   const sub = [g.year, playerRange(g) && `${playerRange(g)} players`].filter(Boolean).join(' · ');
   return `<a class="card" href="#/game/${g.id}" data-nav aria-label="${esc(g.name)}">
-    ${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : `<div class="ph">${esc(g.name)}</div>`}
+    ${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : `<div class="ph" style="background:${tint(g.id)}"></div>`}
     <div class="scrim"></div>
     ${g.weight != null ? `<span class="badge wt" style="background:${band.color}"><small>Wt</small>${fmtW(g.weight)}</span>` : ''}
     ${g.rank ? `<span class="badge rk">#${g.rank}</span>` : ''}
@@ -243,7 +248,8 @@ function updateSub() {
     const pct = s.total ? ` ${s.done}/${s.total}` : '';
     el.innerHTML = `<span class="busy">Syncing…${pct}</span>`;
   } else {
-    el.textContent = state.games.length ? `${state.games.length} games · synced ${ago(state.lastSync?.at)}` : 'Not synced yet';
+    const how = state.lastSync?.source === 'csv' ? 'imported' : 'synced';
+    el.textContent = state.games.length ? `${state.games.length} games · ${how} ${ago(state.lastSync?.at)}` : 'Not synced yet';
   }
 }
 
@@ -342,7 +348,7 @@ async function renderDetail(id) {
 
   $app.innerHTML = `
   <div class="wrap">
-    <div class="hero">
+    <div class="hero" style="${src ? '' : `background:${tint(g.id)}`}">
       ${src ? `<img id="hero-img" src="${esc(src)}" alt="Box art for ${esc(g.name)}">` : ''}
       <div class="fade"></div>
       <div class="hero-bar">
@@ -370,7 +376,9 @@ async function renderDetail(id) {
         ${poll.votes ? '' : '<p class="hint">No community votes yet.</p>'}</section>` : ''}
       <section><h2 class="h2">Themes</h2><div class="tags">${tagList(g.categories || [], pt, 'theme')}</div></section>
       <section><h2 class="h2">Mechanics</h2><div class="tags">${tagList(g.mechanics || [], pm, 'mech')}</div>
-        <p class="hint">Tap a theme or mechanic to make it this game’s primary one for filtering.</p></section>
+        <p class="hint">${g.categories?.length || g.mechanics?.length
+          ? 'Tap a theme or mechanic to make it this game’s primary one for filtering.'
+          : 'Imported from a BGG export, which doesn’t include themes, mechanics or box art. They fill in on your next API sync.'}</p></section>
       ${desc ? `<section><h2 class="h2">Description</h2>
         <p class="desc ${longDesc && !state.descOpen ? 'clamp' : ''}">${esc(desc)}</p>
         ${longDesc ? `<button class="link-btn" data-desc>${state.descOpen ? 'Show less' : 'Read more'}</button>` : ''}</section>` : ''}
@@ -474,7 +482,32 @@ async function updateSyncPanel() {
     ${st.running
       ? '<button class="ghost-btn" data-cancel>Cancel sync</button>'
       : `<button class="primary-btn" data-sync ${s.username && s.token ? '' : 'disabled'}>${state.games.length ? 'Sync now' : 'Download collection'}</button>`}
+    ${st.running ? '' : `
+    <div>
+      <label class="ghost-btn" for="csv-file" style="cursor:pointer">Import BGG export (CSV)</label>
+      <input id="csv-file" type="file" accept=".csv,text/csv" class="sr-only">
+      ${state.importMsg ? `<p class="${state.importMsg.ok ? 'help ok' : 'error'}" style="margin-top:10px" role="status">${esc(state.importMsg.text)}</p>` : ''}
+      <p class="help">No API token yet? On your BGG collection page choose <b>Download board games › owned</b>, then import that file. You get weight, rank and player counts now; box art, themes and mechanics fill in on your next API sync.</p>
+    </div>`}
   `;
+  document.getElementById('csv-file')?.addEventListener('change', onCsvChosen);
+}
+
+async function onCsvChosen(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const r = await importCsv(file);
+    const parts = [`${r.total} games imported`];
+    if (r.added && r.updated) parts.push(`${r.added} new, ${r.updated} updated`);
+    if (r.removed) parts.push(`${r.removed} no longer in the export removed`);
+    if (r.skippedExpansions) parts.push(`${r.skippedExpansions} expansion${r.skippedExpansions === 1 ? '' : 's'} skipped (turn on “Include expansions” to add them)`);
+    state.importMsg = { ok: true, text: parts.join(' · ') + '.' };
+  } catch (err) {
+    state.importMsg = { ok: false, text: err.message || String(err) };
+  }
+  await loadGames();
+  await updateSyncPanel();
 }
 
 function updateAppRows() {

@@ -23,6 +23,15 @@ The username and token are stored in the browser's localStorage on that device o
 only to `boardgamegeek.com` as `Authorization: Bearer <token>`. "Remove account details" on the
 Sync screen deletes them.
 
+## No token yet? Import your BGG export
+
+On your BGG collection page choose **Download board games › owned**, then on the Sync screen tap
+**Import BGG export (CSV)**. This needs no token and gives name, year, weight, rank, ratings, player
+range, play time, age and the community's best / recommended player counts. The export has no box
+art, themes, mechanics or description; those fill in on the next API sync, which upgrades the
+imported games in place. An import replaces the local collection with the file's games and respects
+the "Owned games only" and "Include expansions" switches.
+
 ## How sync works
 
 1. `GET /xmlapi2/collection?username=…&own=1&stats=1&excludesubtype=boardgameexpansion`
@@ -62,6 +71,7 @@ After changing app files, bump `VERSION` in `sw.js` so installed copies pick up 
 | `js/app.js` | Views (grid, filter sheet, detail, sync), routing, sorting and filtering |
 | `js/bgg.js` | BGG XML API2 client and parsing |
 | `js/sync.js` | Sync orchestration and box-art caching |
+| `js/csv.js` | Import of BGG's collection CSV export |
 | `js/store.js` | IndexedDB and localStorage helpers |
 | `sw.js`, `manifest.webmanifest`, `icons/` | PWA plumbing |
 | `fonts/` | Inter and Space Grotesk (SIL Open Font License), self-hosted for offline use |
