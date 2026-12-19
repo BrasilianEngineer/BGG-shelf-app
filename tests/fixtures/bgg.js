@@ -13,13 +13,22 @@ const games = [
     poll: { 1:[10,50,300], 2:[900,200,10], 3:[100,500,200], 4:[100,400,300] } },
   { id: 99, name: 'Unrated Thing', sort: 1, year: 2024, min: 3, max: 5, w: 0, rank: null, avg: 0, bayes: 0, cats: [], mechs: [], poll: {} },
 ];
+// Expansions: two for 7 Wonders, one whose base game isn't in the collection.
+const expansions = [
+  { id: 110308, name: '7 Wonders: Leaders', sort: 1, year: 2011, min: 2, max: 8, w: 2.39, rank: null, avg: 7.6, bayes: 6.9, cats: ['Ancient'], mechs: ['Closed Drafting'], poll: {}, base: 68448 },
+  { id: 111661, name: '7 Wonders: Cities', sort: 1, year: 2012, min: 2, max: 8, w: 2.47, rank: null, avg: 7.6, bayes: 6.8, cats: ['Ancient'], mechs: ['Closed Drafting'], poll: {}, base: 68448 },
+  { id: 360699, name: 'QE: Commodities', sort: 1, year: 2022, min: 3, max: 5, w: 2.33, rank: null, avg: 7.9, bayes: 6.0, cats: [], mechs: [], poll: {}, base: 266830 },
+];
+const all = [...games, ...expansions];
 const xmlEsc = (s) => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 const img = (id) => `https://cf.geekdo-images.com/test${id}__original/img/x=/pic${id}.jpg`;
 exports.games = games;
+exports.expansions = expansions;
 exports.imageUrl = img;
-exports.collectionXml = () => `<?xml version="1.0" encoding="utf-8" standalone="yes"?>
-<items totalitems="${games.length}" termsofuse="https://boardgamegeek.com/xmlapi/termsofuse" pubdate="Mon, 14 Dec 2026 20:00:00 +0000">
-${games.map((g) => `<item objecttype="thing" objectid="${g.id}" subtype="boardgame" collid="${g.id}0">
+// subtype "boardgameexpansion" answers the expansions; otherwise the base games.
+exports.collectionXml = (subtype) => { const list = subtype === 'boardgameexpansion' ? expansions : games; return `<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<items totalitems="${list.length}" termsofuse="https://boardgamegeek.com/xmlapi/termsofuse" pubdate="Mon, 14 Dec 2026 20:00:00 +0000">
+${list.map((g) => `<item objecttype="thing" objectid="${g.id}" subtype="${g.base ? 'boardgameexpansion' : 'boardgame'}" collid="${g.id}0">
   <name sortindex="${g.sort}">${xmlEsc(g.name)}</name>
   <yearpublished>${g.year}</yearpublished>
   <image>${img(g.id)}</image>
@@ -28,11 +37,11 @@ ${games.map((g) => `<item objecttype="thing" objectid="${g.id}" subtype="boardga
   <status own="1" prevowned="0" fortrade="0" want="0" wanttoplay="0" wanttobuy="0" wishlist="0" preordered="0" lastmodified="2024-01-01 00:00:00"/>
   <numplays>${g.id % 7}</numplays>
 </item>`).join('\n')}
-${`<item objecttype="thing" objectid="68448" subtype="boardgame" collid="2"><name sortindex="1">7 Wonders</name><status own="1"/><numplays>0</numplays></item>`}
-</items>`;
+${list === games ? `<item objecttype="thing" objectid="68448" subtype="boardgame" collid="2"><name sortindex="1">7 Wonders</name><status own="1"/><numplays>0</numplays></item>` : ''}
+</items>`; };
 exports.thingXml = (ids) => `<?xml version="1.0" encoding="utf-8"?>
 <items termsofuse="https://boardgamegeek.com/xmlapi/termsofuse">
-${games.filter((g) => ids.includes(g.id)).map((g) => `<item type="boardgame" id="${g.id}">
+${all.filter((g) => ids.includes(g.id)).map((g) => `<item type="${g.base ? 'boardgameexpansion' : 'boardgame'}" id="${g.id}">
   <thumbnail>${img(g.id)}</thumbnail><image>${img(g.id)}</image>
   <name type="primary" sortindex="${g.sort}" value="${xmlEsc(g.name)}"/>
   <name type="alternate" sortindex="1" value="Alt name"/>
@@ -46,6 +55,7 @@ ${games.filter((g) => ids.includes(g.id)).map((g) => `<item type="boardgame" id=
   <playingtime value="30"/><minplaytime value="30"/><maxplaytime value="${g.id === 31260 ? 150 : 30}"/><minage value="10"/>
   ${g.cats.map((c, i) => `<link type="boardgamecategory" id="${1000 + i}" value="${xmlEsc(c)}"/>`).join('')}
   ${g.mechs.map((c, i) => `<link type="boardgamemechanic" id="${2000 + i}" value="${xmlEsc(c)}"/>`).join('')}
+  ${g.base ? `<link type="boardgameexpansion" id="${g.base}" value="Base game" inbound="true"/>` : '<link type="boardgameexpansion" id="110308" value="7 Wonders: Leaders"/>'}
   <link type="boardgamedesigner" id="9714" value="Antoine Bauza"/>
   <link type="boardgamepublisher" id="4384" value="Repos Production"/>
   <statistics page="1"><ratings>

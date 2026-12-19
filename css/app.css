@@ -129,6 +129,15 @@ h1, h2 { margin: 0; }
 .list > div:last-child { border-bottom: 0; }
 .list .k { color: var(--muted); }
 .list .v { text-align: right; }
+.h2-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.h2-row .sl { margin: 0 0 10px; }
+.xlist { border-radius: 14px; background: var(--surface); }
+.xrow { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px; color: var(--text); text-decoration: none; border-bottom: 1px solid var(--line); }
+.xrow:last-child { border-bottom: 0; }
+.xrow img, .xrow .ph { width: 44px; height: 44px; flex: none; border-radius: 10px; object-fit: cover; }
+.xt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.xn { font: 600 14px/1.25 var(--display); }
+.xm { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
 /* ---------- sync ---------- */
 .page-head { display: flex; align-items: center; gap: 8px; padding: calc(12px + var(--safe-top)) 12px 8px; }

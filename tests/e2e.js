@@ -18,6 +18,8 @@ const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(__dirname, 'output');
 const CSV = path.join(__dirname, 'fixtures', 'collection-sample.csv');
 const PORT = 8790;
+const ALL = bgg.games.length + bgg.expansions.length;   // stored records
+const SHELF = bgg.games.length + 1;                      // grid: base games + the expansion whose base isn't owned
 const APP = `http://localhost:${PORT}/`;
 
 const results = [];
@@ -36,7 +38,7 @@ async function mockBgg(ctx, calls = { collection: 0, thing: 0, auth: [] }) {
     if (url.pathname.endsWith('/collection')) {
       calls.collection++;
       if (calls.collection === 1) return route.fulfill({ status: 202, headers, body: '<message>Your request for this collection has been accepted and will be processed.</message>' });
-      return route.fulfill({ status: 200, headers, body: bgg.collectionXml() });
+      return route.fulfill({ status: 200, headers, body: bgg.collectionXml(url.searchParams.get('subtype')) });
     }
     calls.thing++;
     const ids = url.searchParams.get('id').split(',').map(Number);
@@ -102,17 +104,17 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
       assert.equal(await page.isDisabled('[data-sync]'), false);
     });
 
-    await test('sync retries the queued (202) collection, sends the token, fetches details', async () => {
+    await test('sync retries the queued (202) collection, asks for expansions, sends the token, fetches details', async () => {
       await syncWith(page);
       await shot(page, 'api-02-synced');
-      assert.equal(calls.collection, 2, 'collection requests');
+      assert.equal(calls.collection, 3, 'collection requests: 202, base games, expansions');
       assert.equal(calls.thing, 1, 'thing requests');
       assert.ok(calls.auth.every((a) => a === 'Bearer tok-123'), 'Authorization header');
     });
 
     await test('games are stored with details and downsized box art', async () => {
       const games = await readStore(page, 'games');
-      assert.equal(games.length, bgg.games.length, 'duplicate collection entry collapsed');
+      assert.equal(games.length, ALL, 'duplicate collection entry collapsed');
       const w = games.find((g) => g.id === 68448);
       assert.equal(w.rank, 118);
       assert.equal(w.weight, 2.3112);
@@ -120,6 +122,10 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
       assert.deepEqual(w.playerPoll.notRec, [1, 2]);
       assert.equal(w.categories[0].name, 'Ancient');
       assert.match(w.description, /Ancient World\.\n\nGather resources & develop/);
+      assert.deepEqual(w.baseIds, [], 'a base game has no base');
+      const leaders = games.find((g) => g.id === 110308);
+      assert.equal(leaders.subtype, 'boardgameexpansion');
+      assert.deepEqual(leaders.baseIds, [68448]);
       // Blobs can't leave the page, so check their type inside it.
       const types = await page.evaluate(() => new Promise((resolve) => {
         indexedDB.open('game-shelf').onsuccess = (e) => {
@@ -127,15 +133,20 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
           q.onsuccess = () => resolve(q.result.map((i) => i.blob.type));
         };
       }));
-      assert.equal(types.length, bgg.games.length);
+      assert.equal(types.length, ALL);
       assert.ok(types.every((t) => t === 'image/webp'), types.join(', '));
     });
 
-    await test('grid shows a card per game with weight and rank', async () => {
+    await test('grid shows a card per game with weight and rank; expansions sit under their base game', async () => {
       await page.click('[data-back]');
       await page.waitForSelector('.card');
-      assert.equal((await titles(page)).length, bgg.games.length);
-      assert.match(await page.textContent('a.card[href="#/game/68448"]'), /2\.31[\s\S]*#118/);
+      const t = await titles(page);
+      assert.equal(t.length, SHELF);
+      assert.ok(!t.includes('7 Wonders: Leaders') && !t.includes('7 Wonders: Cities'), 'owned expansions hidden: ' + t.join(', '));
+      assert.ok(t.includes('QE: Commodities'), 'an expansion whose base game is not owned stays in the grid');
+      assert.match(await page.textContent('a.card[href="#/game/68448"]'), /2\.31[\s\S]*#118[\s\S]*\+2 exp/);
+      assert.match(await page.textContent('a.card[href="#/game/360699"]'), /Expansion/);
+      assert.match(await page.textContent('#sub'), new RegExp(`^${SHELF} games`));
       await shot(page, 'api-03-grid');
     });
 
@@ -148,6 +159,18 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
       await page.click('button.tag[data-value="Economic"]');
       assert.equal(await page.textContent('.tag.primary[data-primary="theme"]'), 'Economic · primary');
       await shot(page, 'api-04-detail', { fullPage: true });
+    });
+
+    await test('detail lists the base game’s expansions; an expansion links back to its base', async () => {
+      assert.deepEqual(await page.$$eval('.xlist .xn', (els) => els.map((e) => e.textContent)), ['7 Wonders: Leaders', '7 Wonders: Cities']);
+      assert.match(await page.textContent('.h2-row'), /2 in collection/);
+      await page.click('a.xrow[href="#/game/110308"]');
+      await page.waitForFunction(() => document.querySelector('.hero-title h1')?.textContent === '7 Wonders: Leaders');
+      assert.match(await page.textContent('.detail'), /Expansion for[\s\S]*7 Wonders/);
+      assert.equal(await page.$('.h2-row'), null, 'an expansion lists no expansions');
+      await shot(page, 'api-04b-expansion', { fullPage: true });
+      await page.click('[data-back]');
+      await page.waitForFunction(() => document.querySelector('.hero-title h1')?.textContent === '7 Wonders');
       await page.click('[data-back]');
     });
 
@@ -181,6 +204,8 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
     await test('search filters by name', async () => {
       await page.fill('#search', 'duel');
       assert.deepEqual(await titles(page), ['7 Wonders Duel']);
+      await page.fill('#search', 'leaders');
+      assert.deepEqual(await titles(page), ['7 Wonders'], 'an expansion’s name finds its base game');
       await page.fill('#search', '');
     });
 
@@ -190,7 +215,7 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
       await ctx.setOffline(true);
       await page.reload();
       await page.waitForSelector('.card');
-      assert.equal((await titles(page)).length, bgg.games.length);
+      assert.equal((await titles(page)).length, SHELF);
       await shot(page, 'api-06-offline');
       await ctx.setOffline(false);
     });
@@ -225,8 +250,27 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
       assert.deepEqual(rows, [['a', 'b', 'c'], ['x, y', 'say "hi"', ''], ['multi\nline', '2', '3']]);
     });
 
-    await test('import needs no token and skips expansions by default', async () => {
+    await test('expansions are matched to their base game by name', async () => {
+      const links = await page.evaluate(async () => {
+        const { linkExpansionsByName } = await import('/js/csv.js');
+        const E = 'boardgameexpansion';
+        const games = linkExpansionsByName([
+          { id: 1, name: '7 Wonders', subtype: 'boardgame' },
+          { id: 2, name: '7 Wonders Duel', subtype: 'boardgame' },
+          { id: 3, name: '7 Wonders: Leaders', subtype: E },
+          { id: 4, name: '7 Wonders Duel: Pantheon', subtype: E },
+          { id: 5, name: '7 Wonders Babel', subtype: E },
+          { id: 6, name: 'QE: Commodities', subtype: E },
+        ]);
+        return Object.fromEntries(games.filter((g) => g.subtype === E).map((g) => [g.name, g.baseIds]));
+      });
+      assert.deepEqual(links, { '7 Wonders: Leaders': [1], '7 Wonders Duel: Pantheon': [2], '7 Wonders Babel': [], 'QE: Commodities': [] });
+    });
+
+    await test('import needs no token and skips expansions when switched off', async () => {
       await page.goto(APP + '#/sync');
+      assert.equal(await page.getAttribute('[data-setting="includeExpansions"]', 'aria-checked'), 'true', 'expansions on by default');
+      await page.click('[data-setting="includeExpansions"]');
       await page.setInputFiles('#csv-file', CSV);
       await page.waitForSelector('[role="status"]');
       assert.match(await page.textContent('[role="status"]'), /^7 games imported · 1 expansion skipped/);
@@ -270,13 +314,23 @@ async function syncWith(page, username = 'someuser', token = 'tok-123') {
       await page.click('[aria-label^="Remove filter"]');
     });
 
-    await test('import with expansions on includes them', async () => {
+    await test('import with expansions on links them to their base game', async () => {
       await page.goto(APP + '#/sync');
       await page.click('[data-setting="includeExpansions"]');
-      await page.setInputFiles('#csv-file', CSV);
-      await page.waitForFunction(() => /8 games imported/.test(document.querySelector('[role="status"]')?.textContent));
-      assert.ok(await readStore(page, 'games', 360699));
-      await page.click('[data-setting="includeExpansions"]');
+      // The sample export plus an expansion of a game in it.
+      const extra = '"7 Wonders: Leaders","110308","0","0","0","1","0","0","0","0","0","0","0","3","","","","","","1","6.9","7.6","2.39","0","1","thing","7 Wonders: Leaders","2","8","40","40","40","2011","","","10+","","","","","","","expansion"\n';
+      const csv = fs.readFileSync(CSV, 'utf8').replace(/\n?$/, '\n') + extra;
+      await page.setInputFiles('#csv-file', { name: 'collection.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+      await page.waitForFunction(() => /7 games and 2 expansions imported/.test(document.querySelector('[role="status"]')?.textContent));
+      assert.deepEqual((await readStore(page, 'games', 110308)).baseIds, [68448]);
+      assert.deepEqual((await readStore(page, 'games', 360699)).baseIds, []);
+      await page.click('[data-back]');
+      await page.waitForSelector('.card');
+      const t = await titles(page);
+      assert.equal(t.length, 8, 'base games plus the unmatched expansion: ' + t.join(', '));
+      assert.ok(!t.includes('7 Wonders: Leaders'));
+      assert.match(await page.textContent('a.card[href="#/game/68448"]'), /\+1 exp/);
+      await shot(page, 'csv-03-expansions');
     });
 
     await test('a later API sync upgrades imported games in place', async () => {

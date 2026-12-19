@@ -73,11 +73,23 @@ function decodeEntities(s) {
 }
 
 // ---------- collection ----------
+// BGG's collection labels expansions as subtype "boardgame" unless they're
+// asked for on their own, so base games and expansions are two requests.
 export async function fetchCollection({ username, token, ownedOnly = true, includeExpansions = false, signal, onWait }) {
-  const params = new URLSearchParams({ username, stats: '1' });
-  if (ownedOnly) params.set('own', '1');
-  if (!includeExpansions) params.set('excludesubtype', 'boardgameexpansion');
-  const doc = await request('/collection?' + params, { token, signal, onWait });
+  const ask = async (subtype) => {
+    const params = new URLSearchParams({ username, stats: '1' });
+    if (ownedOnly) params.set('own', '1');
+    if (subtype === 'boardgame') params.set('excludesubtype', 'boardgameexpansion');
+    else params.set('subtype', subtype);
+    return parseCollection(await request('/collection?' + params, { token, signal, onWait }), subtype);
+  };
+  const games = await ask('boardgame');
+  if (!includeExpansions) return games;
+  const ids = new Set(games.map((g) => g.id));
+  return [...games, ...(await ask('boardgameexpansion')).filter((g) => !ids.has(g.id))];
+}
+
+function parseCollection(doc, subtype) {
   const seen = new Map();
   for (const item of doc.querySelectorAll('items > item')) {
     const id = int(item.getAttribute('objectid'));
@@ -88,7 +100,7 @@ export async function fetchCollection({ username, token, ownedOnly = true, inclu
     const rating = num(attr(item, 'stats > rating'));
     seen.set(id, {
       id,
-      subtype: item.getAttribute('subtype'),
+      subtype,
       collName: name,
       sortName: name.slice(sortIndex - 1),
       year: int(text(item, 'yearpublished')),
@@ -132,12 +144,19 @@ export function parseThing(item) {
     type: r.getAttribute('type'),
     value: int(r.getAttribute('value')),   // "Not Ranked" -> null
   }));
+  // An expansion's inbound "boardgameexpansion" links name the games it expands.
+  const isExpansion = item.getAttribute('type') === 'boardgameexpansion';
+  const baseIds = isExpansion
+    ? [...item.querySelectorAll('link[type="boardgameexpansion"][inbound="true"]')].map((l) => int(l.getAttribute('id'))).filter(Boolean)
+    : [];
   const overall = ranks.find((r) => r.type === 'subtype' && r.value)?.value ?? null;
   const weight = num(attr(item, 'statistics ratings averageweight'));
   const min = int(attr(item, 'minplayers')), max = int(attr(item, 'maxplayers'));
   return {
     id: int(item.getAttribute('id')),
     type: item.getAttribute('type'),
+    subtype: isExpansion ? 'boardgameexpansion' : 'boardgame',
+    baseIds,
     name: attr(item, 'name[type="primary"]') ?? attr(item, 'name'),
     year: int(attr(item, 'yearpublished')) || null,
     image: text(item, 'image'),

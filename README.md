@@ -32,10 +32,19 @@ art, themes, mechanics or description; those fill in on the next API sync, which
 imported games in place. An import replaces the local collection with the file's games and respects
 the "Owned games only" and "Include expansions" switches.
 
+## Expansions
+
+With "Include expansions" on (the default), expansions don't get their own card in the grid. They're
+listed on their base game's detail page, and the base game's card shows how many you have (`+2 exp`).
+Searching for an expansion's name finds its base game. An expansion whose base game isn't in your
+collection keeps its own card so it isn't lost. After an API sync the link comes from BGG; after a CSV
+import it's guessed from the name (`7 Wonders: Leaders` → `7 Wonders`), since the export doesn't say.
+
 ## How sync works
 
-1. `GET /xmlapi2/collection?username=…&own=1&stats=1&excludesubtype=boardgameexpansion`
-   (BGG answers `202` while it prepares the list; the app retries with backoff).
+1. `GET /xmlapi2/collection?username=…&own=1&stats=1&excludesubtype=boardgameexpansion`, then the same
+   with `subtype=boardgameexpansion` for expansions (BGG answers `202` while it prepares the list; the
+   app retries with backoff).
 2. `GET /xmlapi2/thing?id=…&stats=1` in batches of 20, about 2.5 s apart, for weight, ranks,
    categories, mechanics and the `suggested_numplayers` poll.
 3. Box art is downloaded once, shrunk to 600 px WebP and stored in IndexedDB. If the image host

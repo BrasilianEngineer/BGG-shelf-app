@@ -63,7 +63,7 @@ const LS = {
 };
 
 export const settings = {
-  get: () => ({ username: '', token: '', ownedOnly: true, includeExpansions: false, ...LS.get('settings', {}) }),
+  get: () => ({ username: '', token: '', ownedOnly: true, includeExpansions: true, ...LS.get('settings', {}) }),
   set: (patch) => LS.set('settings', { ...settings.get(), ...patch }),
   forget: () => LS.remove('settings'),
 };

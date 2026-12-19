@@ -4,7 +4,9 @@ import { importCsv } from './csv.js';
 
 const $app = document.getElementById('app');
 const state = {
-  games: [],
+  games: [],               // everything stored, expansions included
+  shelf: [],               // what the grid shows: base games, plus expansions whose base isn't in the collection
+  expansionsOf: new Map(), // base game id -> its expansions in the collection
   imageUrls: new Map(),     // game id -> object URL of the cached, downsized box art
   prefs: prefStore.get(),
   lastSync: null,
@@ -72,6 +74,26 @@ function bytes(n) {
 }
 
 // ---------- derived data ----------
+const isExpansion = (g) => g.subtype === 'boardgameexpansion' || g.type === 'boardgameexpansion';
+
+// Expansions sit under their base game instead of in the grid. One whose
+// base game isn't in the collection stays in the grid so it isn't lost.
+function indexGames(games) {
+  const ids = new Set(games.filter((g) => !isExpansion(g)).map((g) => g.id));
+  const byBase = new Map();
+  const shelf = [];
+  for (const g of games) {
+    const bases = isExpansion(g) ? (g.baseIds || []).filter((id) => ids.has(id)) : [];
+    if (!bases.length) { shelf.push(g); continue; }
+    for (const id of bases) { if (!byBase.has(id)) byBase.set(id, []); byBase.get(id).push(g); }
+  }
+  const order = (a, b) => (a.year || 9999) - (b.year || 9999) || (a.name || '').localeCompare(b.name || '');
+  byBase.forEach((list) => list.sort(order));
+  state.games = games;
+  state.shelf = shelf;
+  state.expansionsOf = byBase;
+}
+const expansionsOf = (g) => state.expansionsOf.get(g.id) || [];
 function primaryOf(g, field, overrideKey) {
   const list = g[field] || [];
   const o = overrides.all()[g.id]?.[overrideKey];
@@ -99,8 +121,10 @@ function fitsPlayers(g, mode, sel) {
 function visibleGames() {
   const p = state.prefs;
   const q = p.search.trim().toLowerCase();
-  let list = state.games.filter((g) => {
-    if (q && !(g.name || '').toLowerCase().includes(q)) return false;
+  const named = (g) => (g.name || '').toLowerCase().includes(q);
+  let list = state.shelf.filter((g) => {
+    // Searching for an expansion finds its base game.
+    if (q && !named(g) && !expansionsOf(g).some(named)) return false;
     if (p.themes.length && !p.themes.includes(primaryTheme(g))) return false;
     if (p.mechs.length && !p.mechs.includes(primaryMech(g))) return false;
     if (p.players.length && !fitsPlayers(g, p.mode, p.players)) return false;
@@ -122,7 +146,7 @@ function visibleGames() {
 
 function facetCounts(fn) {
   const m = new Map();
-  for (const g of state.games) { const v = fn(g); if (v) m.set(v, (m.get(v) || 0) + 1); }
+  for (const g of state.shelf) { const v = fn(g); if (v) m.set(v, (m.get(v) || 0) + 1); }
   return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
@@ -231,7 +255,8 @@ function imgSrc(g) { return state.imageUrls.get(g.id) || g.image || g.thumbnail 
 function cardHtml(g) {
   const band = weightBand(g.weight);
   const src = imgSrc(g);
-  const sub = [g.year, playerRange(g) && `${playerRange(g)} players`].filter(Boolean).join(' · ');
+  const exp = expansionsOf(g).length;
+  const sub = [g.year, playerRange(g) && `${playerRange(g)} players`, exp && `+${exp} exp`, isExpansion(g) && 'Expansion'].filter(Boolean).join(' · ');
   return `<a class="card" href="#/game/${g.id}" data-nav aria-label="${esc(g.name)}">
     ${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : `<div class="ph" style="background:${tint(g.id)}"></div>`}
     <div class="scrim"></div>
@@ -249,7 +274,7 @@ function updateSub() {
     el.innerHTML = `<span class="busy">Syncing…${pct}</span>`;
   } else {
     const how = state.lastSync?.source === 'csv' ? 'imported' : 'synced';
-    el.textContent = state.games.length ? `${state.games.length} games · ${how} ${ago(state.lastSync?.at)}` : 'Not synced yet';
+    el.textContent = state.games.length ? `${state.shelf.length} games · ${how} ${ago(state.lastSync?.at)}` : 'Not synced yet';
   }
 }
 
@@ -292,7 +317,7 @@ function renderSheet(open) {
         <h2 class="h2">Primary mechanic</h2>
         <div class="chips">${withSelected(mechs, p.mechs).map(([v, n]) => chip('mechs', v, n)).join('') || '<p class="hint">Sync to see mechanics.</p>'}</div>
       </section>`;
-  const cta = count === state.games.length ? `Show all ${count} games` : `Show ${count} game${count === 1 ? '' : 's'}`;
+  const cta = count === state.shelf.length ? `Show all ${count} games` : `Show ${count} game${count === 1 ? '' : 's'}`;
 
   // Already open: update the contents in place so the sheet doesn't re-animate.
   const existing = document.getElementById('sheet-body');
@@ -345,6 +370,13 @@ async function renderDetail(id) {
   const desc = g.description || '';
   const longDesc = desc.length > 420;
   const src = imgSrc(g);
+  const expansions = expansionsOf(g);
+  const bases = isExpansion(g) ? (g.baseIds || []).map((id) => state.games.find((x) => x.id === id)).filter(Boolean) : [];
+  const gameRow = (x, meta) => `<a class="xrow" href="#/game/${x.id}" data-nav>
+      ${imgSrc(x) ? `<img src="${esc(imgSrc(x))}" alt="" decoding="async">` : `<span class="ph" style="background:${tint(x.id)}"></span>`}
+      <span class="xt"><span class="xn">${esc(x.name)}</span><span class="xm">${esc(meta(x))}</span></span>
+    </a>`;
+  const expMeta = (x) => [x.year, x.weight != null && `Wt ${fmtW(x.weight)}`, x.status?.join(', ')].filter(Boolean).join(' · ');
 
   $app.innerHTML = `
   <div class="wrap">
@@ -361,6 +393,7 @@ async function renderDetail(id) {
       </div>
     </div>
     <div class="detail">
+      ${bases.length ? `<section><h2 class="h2">Expansion for</h2><div class="xlist">${bases.map((b) => gameRow(b, (x) => [x.year, playerRange(x) && `${playerRange(x)} players`].filter(Boolean).join(' · '))).join('')}</div></section>` : ''}
       <div class="stats">
         <div class="stat"><div class="sv">${esc(playerRange(g) || '—')}</div><div class="sl">Players${poll.best.length ? ` · best ${rangeText(poll.best)}` : ''}</div></div>
         <div class="stat"><div class="sv">${esc(timeText(g))}</div><div class="sl">Playing time</div></div>
@@ -388,6 +421,8 @@ async function renderDetail(id) {
         <div><span class="k">Logged plays</span><span class="v">${g.numPlays ?? 0}</span></div>
         ${g.geekRating ? `<div><span class="k">Geek rating</span><span class="v">${g.geekRating.toFixed(3)}</span></div>` : ''}
       </div></section>
+      ${expansions.length ? `<section><div class="h2-row"><h2 class="h2">Expansions</h2><span class="sl">${expansions.length} in collection</span></div>
+        <div class="xlist">${expansions.map((x) => gameRow(x, expMeta)).join('')}</div></section>` : ''}
       <a class="ghost-btn" href="${bggUrl}" target="_blank" rel="noopener">Open on BoardGameGeek ${icon.ext}</a>
     </div>
   </div>`;
@@ -423,7 +458,7 @@ async function renderSync() {
         </div>
         <div class="list">
           <div><span id="l-owned">Owned games only</span><button class="switch" role="switch" data-setting="ownedOnly" aria-checked="${s.ownedOnly}" aria-labelledby="l-owned"></button></div>
-          <div><span id="l-exp">Include expansions</span><button class="switch" role="switch" data-setting="includeExpansions" aria-checked="${s.includeExpansions}" aria-labelledby="l-exp"></button></div>
+          <div><span id="l-exp">Include expansions<small class="sl" style="display:block;margin:2px 0 0">Listed on their base game’s page</small></span><button class="switch" role="switch" data-setting="includeExpansions" aria-checked="${s.includeExpansions}" aria-labelledby="l-exp"></button></div>
         </div>
       </section>
       <section>
@@ -468,7 +503,7 @@ async function updateSyncPanel() {
   const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
   el.innerHTML = `
     <div class="cache-stats">
-      <div><div class="sv">${state.games.length}</div><div class="sl">Games</div></div>
+      <div><div class="sv">${state.shelf.length}</div><div class="sl">Games${state.games.length > state.shelf.length ? ` · +${state.games.length - state.shelf.length} exp.` : ''}</div></div>
       <div><div class="sv">${bytes(usage)}</div><div class="sl">Stored</div></div>
       <div><div class="sv">${last ? new Date(last.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—'}</div><div class="sl">Last sync</div></div>
     </div>
@@ -499,6 +534,7 @@ async function onCsvChosen(e) {
   try {
     const r = await importCsv(file);
     const parts = [`${r.total} games imported`];
+    if (r.expansions) parts[0] = `${r.total} games and ${r.expansions} expansion${r.expansions === 1 ? '' : 's'} imported`;
     if (r.added && r.updated) parts.push(`${r.added} new, ${r.updated} updated`);
     if (r.removed) parts.push(`${r.removed} no longer in the export removed`);
     if (r.skippedExpansions) parts.push(`${r.skippedExpansions} expansion${r.skippedExpansions === 1 ? '' : 's'} skipped (turn on “Include expansions” to add them)`);
@@ -588,7 +624,7 @@ async function loadGames() {
   const [games, images, lastSync] = await Promise.all([db.allGames(), db.allImages(), db.getMeta('lastSync')]);
   state.imageUrls.forEach((u) => URL.revokeObjectURL(u));
   state.imageUrls = new Map(images.filter((r) => r.blob).map((r) => [r.id, URL.createObjectURL(r.blob)]));
-  state.games = games;
+  indexGames(games);
   state.lastSync = lastSync;
   const v = route().view;
   if (v === 'grid' || v === 'filters') { updateGrid(); if (v === 'filters') refreshSheet(); }

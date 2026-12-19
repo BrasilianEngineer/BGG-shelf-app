@@ -2,7 +2,7 @@
 // - App shell: precached, served cache-first, refreshed in the background.
 // - Box art from BGG's image CDN: cache-first runtime cache.
 // - BGG API calls: always network (never cached here; data lives in IndexedDB).
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = `game-shelf-shell-${VERSION}`;
 const IMAGES = 'game-shelf-images';
 const SHELL_FILES = [

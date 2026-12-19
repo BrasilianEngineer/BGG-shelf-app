@@ -41,6 +41,11 @@ and are merged so each later source fills in more:
 - **Details** (`/thing`): `categories[]`, `mechanics[]` (each `{id, name}`), `designers`, `publishers`,
   `description`, `minPlayers`/`maxPlayers`, play times, `minAge`, `weight`, `rank`, `ranks[]`,
   `avgRating`, `geekRating`, `playerPoll`, `detailsAt`
+- **Expansions**: `subtype` is `'boardgame'` or `'boardgameexpansion'`; an expansion's `baseIds[]` are the
+  games it expands (from `/thing`'s inbound `boardgameexpansion` links, or guessed from the name on CSV
+  import by `linkExpansionsByName`). `indexGames` in `app.js` builds `state.shelf` (what the grid,
+  counts and filter facets use) and `state.expansionsOf` (shown on the base game's detail page). An
+  expansion none of whose bases is stored stays on the shelf.
 - **CSV import** sets everything it can (weight, rank, players, poll, ratings) but leaves
   `categories`/`mechanics` empty and has no `image`; `source: 'csv'`. A later API sync overwrites these
   records in place.
@@ -64,6 +69,10 @@ and cards fall back to the original URL.
   message mentions both the token and the connection for that reason.
 - `/collection?username=…&own=1&stats=1&excludesubtype=boardgameexpansion` answers **202** while BGG
   prepares the list; retry with backoff. A game owned twice appears twice; it's de-duplicated.
+- The collection labels expansions `subtype="boardgame"` unless asked for with `subtype=boardgameexpansion`,
+  so with "Include expansions" on the app makes a second collection request for them.
+- In `/thing`, an expansion (`type="boardgameexpansion"`) has `<link type="boardgameexpansion" inbound="true">`
+  for each game it expands; a base game lists its expansions with the same link type, not inbound.
 - `/thing?id=a,b,c&stats=1`: at most 20 ids per request; the app waits 2.5 s between requests and backs
   off on 429/5xx.
 - Poll: `<poll name="suggested_numplayers">` with `<results numplayers="N">` → `Best` / `Recommended` /
@@ -96,7 +105,7 @@ npm test
 `tests/e2e.js` runs the real app in headless Chromium against mocked BGG responses (`tests/fixtures/bgg.js`,
 made-up game data in the real XML format, with a 202 on the first collection call) and a sample of the
 owner's real CSV export (`tests/fixtures/collection-sample.csv`). It covers sync, the 202 retry, the auth
-header, the grid, detail, filters and overrides, search, offline reload, a rejected token, CSV parsing and
+header, the grid, detail, expansions under their base game, filters and overrides, search, offline reload, a rejected token, CSV parsing and
 import, and the CSV → API upgrade. Screenshots of each step go to `tests/output/` (git-ignored); look at
 them after UI changes. `npm run serve` serves the app at http://localhost:8000.
 

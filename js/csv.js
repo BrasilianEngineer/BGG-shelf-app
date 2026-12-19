@@ -88,7 +88,27 @@ export function gamesFromCsv(text, { ownedOnly = true, includeExpansions = false
       languageDependence: get(r, 'bgglanguagedependence') || null,
     });
   }
-  return { games: [...games.values()], skipped, skippedExpansions };
+  const all = [...games.values()];
+  linkExpansionsByName(all);
+  return { games: all, skipped, skippedExpansions };
+}
+
+// The export doesn't say which game an expansion belongs to, so match names:
+// "7 Wonders: Leaders" belongs to "7 Wonders" (the longest base name that
+// starts the expansion's name and is followed by ":", "–", "-" or "(").
+// The next API sync replaces this guess with BGG's own links.
+export function linkExpansionsByName(games) {
+  const norm = (s) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const bases = games.filter((g) => g.subtype !== 'boardgameexpansion')
+    .map((g) => ({ id: g.id, name: norm(g.name) }))
+    .sort((a, b) => b.name.length - a.name.length);
+  for (const g of games) {
+    if (g.subtype !== 'boardgameexpansion') continue;
+    const name = norm(g.name);
+    const base = bases.find((b) => b.name && name.startsWith(b.name) && /^\s*[:–—\-(]/.test(name.slice(b.name.length)));
+    g.baseIds = base ? [base.id] : [];
+  }
+  return games;
 }
 
 // Replace the local collection with the export's games. Games already
@@ -118,9 +138,12 @@ export async function importCsv(file) {
       playerPoll: fromApi ? old.playerPoll : g.playerPoll,
       name: fromApi ? old.name : g.name,
       sortName: fromApi ? old.sortName : g.sortName,
+      // BGG's own expansion links beat the export's name match.
+      baseIds: fromApi && old.baseIds?.length ? old.baseIds : g.baseIds,
       source: fromApi ? old.source : 'csv',
     };
   }));
   await db.setMeta('lastSync', { at: Date.now(), source: 'csv', count: games.length });
-  return { added, updated, removed: removed.length, total: games.length, skippedExpansions };
+  const expansions = games.filter((g) => g.subtype === 'boardgameexpansion').length;
+  return { added, updated, removed: removed.length, total: games.length - expansions, expansions, skippedExpansions };
 }
